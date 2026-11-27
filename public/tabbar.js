@@ -11,11 +11,14 @@
 
   const TABS = [
     { key: "today", href: "/today.html", label: "Today",
-      icon: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>' },
+      // A heart rising over the horizon: a new day together.
+      icon: '<path d="M3 20h18"/><path d="M12 17.2l-3.9-3.8a2.5 2.5 0 0 1 3.9-3.1 2.5 2.5 0 0 1 3.9 3.1z"/><path d="M12 3.5v2M5.6 6.1l1.4 1.4M18.4 6.1L17 7.5M3 13h1.5M19.5 13H21"/>' },
     { key: "work", href: "/argue.html", label: "Work it out",
-      icon: '<path d="M7 8h10M7 12h6"/><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.4A8 8 0 1 1 21 12z"/>' },
+      // Two speech bubbles: both of you being heard.
+      icon: '<path d="M5.5 3h6A2.5 2.5 0 0 1 14 5.5v2A2.5 2.5 0 0 1 11.5 10H7.5L4.5 12.5V9.8A2.5 2.5 0 0 1 3 7.5v-2A2.5 2.5 0 0 1 5.5 3z"/><path d="M12.5 12h6a2.5 2.5 0 0 1 2.5 2.5v2a2.5 2.5 0 0 1-1.5 2.3v2.7l-3-2.5h-4a2.5 2.5 0 0 1-2.5-2.5v-2a2.5 2.5 0 0 1 2.5-2.5z"/>' },
     { key: "us", href: "/us.html", label: "Us",
-      icon: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>' },
+      // Two interlocking wedding rings, one with a diamond.
+      icon: '<circle cx="8.6" cy="14.4" r="5.4"/><circle cx="15.4" cy="14.4" r="5.4"/><path d="M15.4 9l-1.7-2.1 1.7-2.1 1.7 2.1z"/>' },
     { key: "more", href: "#more", label: "More",
       icon: '<circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/>' }
   ];
@@ -47,6 +50,7 @@
     .s7-tab svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
     .s7-tab[data-key="more"] svg { fill: currentColor; stroke: none; }
     .s7-tab.active { color: #1C2B3A; }
+    .s7-tab.active svg { color: #C4963A; }
     .s7-tab.active svg { stroke-width: 2.1; }
     .s7-tab.active::after { content: ""; position: absolute; bottom: 4px; width: 4px; height: 4px; border-radius: 50%; background: #C4963A; }
     .s7-sheet-backdrop { position: fixed; inset: 0; background: rgba(28,43,58,0.35); z-index: 950; opacity: 0; pointer-events: none; transition: opacity .2s; }
