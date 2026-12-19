@@ -225,6 +225,33 @@ async function initSchema() {
     ALTER TABLE arguments ADD COLUMN IF NOT EXISTS talk_messages TEXT DEFAULT '[]';
     ALTER TABLE arguments ADD COLUMN IF NOT EXISTS resolved_at TIMESTAMPTZ;
   `);
+
+  // App Store launch: signup consent, password reset, couple subscription.
+  await pool.query(`
+    ALTER TABLE individuals ADD COLUMN IF NOT EXISTS terms_version TEXT;
+    ALTER TABLE individuals ADD COLUMN IF NOT EXISTS terms_accepted_at TIMESTAMPTZ;
+
+    CREATE TABLE IF NOT EXISTS password_resets (
+      token_hash TEXT PRIMARY KEY,
+      individual_id TEXT NOT NULL,
+      expires_at TIMESTAMPTZ NOT NULL,
+      used_at TIMESTAMPTZ
+    );
+
+    -- premium_comp: free access granted by hand (testers, App Review demo).
+    ALTER TABLE couples ADD COLUMN IF NOT EXISTS premium_comp BOOLEAN DEFAULT FALSE;
+    ALTER TABLE couples ADD COLUMN IF NOT EXISTS premium_expires_at TIMESTAMPTZ;
+    ALTER TABLE couples ADD COLUMN IF NOT EXISTS premium_original_txn TEXT;
+    ALTER TABLE couples ADD COLUMN IF NOT EXISTS premium_environment TEXT;
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_couples_premium_txn
+      ON couples(premium_original_txn) WHERE premium_original_txn IS NOT NULL;
+  `);
+
+  // Couples that existed before the paywall shipped keep free access. Runs
+  // once: the marker row stops it from comping couples created later.
+  await pool.query(`CREATE TABLE IF NOT EXISTS app_migrations (name TEXT PRIMARY KEY, ran_at TIMESTAMPTZ DEFAULT NOW())`);
+  const first = await pool.query(`INSERT INTO app_migrations (name) VALUES ('comp_prelaunch_couples') ON CONFLICT DO NOTHING RETURNING name`);
+  if (first.rowCount) await pool.query(`UPDATE couples SET premium_comp = TRUE`);
 }
 
 module.exports = {

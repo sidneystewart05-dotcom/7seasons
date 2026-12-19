@@ -138,9 +138,9 @@ async function finalInterview(couple_id) {
     couple_id = ra.couple_id;
     console.log(`Reusing couple ${couple_id}`);
   } else {
-    const ra = await json("/api/auth/register", { name: A.name, email: A.email, password: PASSWORD });
+    const ra = await json("/api/auth/register", { name: A.name, email: A.email, password: PASSWORD, accept_terms: true });
     A.id = ra.individual_id; couple_id = ra.couple_id;
-    const rb = await json("/api/auth/register", { name: B.name, email: B.email, password: PASSWORD, invite_code: ra.invite_code });
+    const rb = await json("/api/auth/register", { name: B.name, email: B.email, password: PASSWORD, invite_code: ra.invite_code, accept_terms: true });
     B.id = rb.individual_id;
     console.log(`Couple ${couple_id} (invite ${ra.invite_code})\n  ${A.email}\n  ${B.email}\n  password: ${PASSWORD}`);
     for (const p of [A, B]) await json("/api/bio", { individual_id: p.id, bio: { summary: p.bio } });

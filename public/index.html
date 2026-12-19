@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <script src="/session.js"></script>
   <title>7 Seasons</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,600;1,400&family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
@@ -248,6 +249,15 @@
       padding: 0.85rem 1rem;
     }
 
+    .modal-overlay { z-index: 1000; }
+    .modal { max-height: 92vh; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+    @media (max-width: 480px) { .modal { padding: 1.75rem 1.4rem; } .modal p { margin-bottom: 1.1rem; } }
+    .legal-slot { margin-top: 1rem; max-height: 190px; overflow-y: auto; background: #F7EFDF; border: 1px solid #E8C97A; border-radius: 10px; padding: 0.75rem 0.9rem; }
+    .legal-slot p { font-size: 0.8rem; margin: 0 0 0.4rem; }
+    .legal-slot ul { margin: 0 0 0 1rem; padding: 0; font-size: 0.78rem; line-height: 1.45; color: #4a4a4a; }
+    .legal-slot li { margin-bottom: 0.35rem; }
+    .consent { display: flex !important; gap: 0.6rem; align-items: flex-start; font-size: 0.8rem !important; line-height: 1.45; margin: 0.8rem 0 1.4rem !important; text-transform: none !important; letter-spacing: 0 !important; color: #2A2A2A !important; font-weight: 400 !important; }
+    .consent input { width: 18px !important; height: 18px; margin-top: 0.15rem; flex: none; }
     .error-msg {
       color: #C0392B;
       font-size: 0.85rem;
@@ -312,7 +322,9 @@
     <label for="create-email">Email</label>
     <input type="email" id="create-email" placeholder="you@example.com" autocomplete="email">
     <label for="create-password">Password</label>
-    <input type="password" id="create-password" placeholder="At least 6 characters" autocomplete="new-password">
+    <input type="password" id="create-password" placeholder="At least 8 characters" autocomplete="new-password">
+    <div class="legal-slot"></div>
+    <label class="consent"><input type="checkbox" id="create-agree"><span class="consent-text"></span></label>
     <div id="create-error" class="error-msg" style="display:none;"></div>
     <div class="modal-actions">
       <button class="btn-cancel" onclick="closeModals()">Cancel</button>
@@ -333,7 +345,9 @@
     <label for="join-email">Email</label>
     <input type="email" id="join-email" placeholder="you@example.com" autocomplete="email">
     <label for="join-password">Password</label>
-    <input type="password" id="join-password" placeholder="At least 6 characters" autocomplete="new-password">
+    <input type="password" id="join-password" placeholder="At least 8 characters" autocomplete="new-password">
+    <div class="legal-slot"></div>
+    <label class="consent"><input type="checkbox" id="join-agree"><span class="consent-text"></span></label>
     <div id="join-error" class="error-msg" style="display:none;"></div>
     <div class="modal-actions">
       <button class="btn-cancel" onclick="closeModals()">Cancel</button>
@@ -352,28 +366,13 @@
     <label for="engaged-email">Email</label>
     <input type="email" id="engaged-email" placeholder="you@example.com" autocomplete="email">
     <label for="engaged-password">Password</label>
-    <input type="password" id="engaged-password" placeholder="At least 6 characters" autocomplete="new-password">
+    <input type="password" id="engaged-password" placeholder="At least 8 characters" autocomplete="new-password">
+    <div class="legal-slot"></div>
+    <label class="consent"><input type="checkbox" id="engaged-agree"><span class="consent-text"></span></label>
     <div id="engaged-error" class="error-msg" style="display:none;"></div>
     <div class="modal-actions">
       <button class="btn-cancel" onclick="closeModals()">Cancel</button>
       <button class="btn-primary" onclick="createEngaged()">Begin →</button>
-    </div>
-  </div>
-</div>
-
-<!-- Login Modal -->
-<div class="modal-overlay" id="modal-login">
-  <div class="modal">
-    <h2>Return to My Account</h2>
-    <p>Enter your invite code and first name to pick up where you left off.</p>
-    <label for="login-code">Invite Code</label>
-    <input type="text" id="login-code" placeholder="e.g. A1B2C3" maxlength="6" autocomplete="off" style="text-transform:uppercase; letter-spacing:0.2em; font-size:1.4rem; text-align:center;">
-    <label for="login-name">Your First Name</label>
-    <input type="text" id="login-name" placeholder="e.g. Sidney" maxlength="50" autocomplete="off">
-    <div id="login-error" class="error-msg" style="display:none;"></div>
-    <div class="modal-actions">
-      <button class="btn-cancel" onclick="closeModals()">Cancel</button>
-      <button class="btn-primary" onclick="loginUser()">Continue →</button>
     </div>
   </div>
 </div>
@@ -423,12 +422,14 @@
     if (!name)     { showError(err, "Please enter your name."); return; }
     if (!email)    { showError(err, "Please enter your email."); return; }
     if (!password) { showError(err, "Please enter a password."); return; }
+    if (password.length < 8) { showError(err, "Use at least 8 characters for your password."); return; }
+    if (!agreed("create", err)) return;
 
     try {
       const res  = await fetch("/api/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, email, password })
+        body: JSON.stringify({ name, email, password, accept_terms: true })
       });
       const data = await res.json();
       if (!res.ok) { showError(err, data.error); return; }
@@ -454,12 +455,14 @@
     if (!name)     { showError(err, "Please enter your name."); return; }
     if (!email)    { showError(err, "Please enter your email."); return; }
     if (!password) { showError(err, "Please enter a password."); return; }
+    if (password.length < 8) { showError(err, "Use at least 8 characters for your password."); return; }
+    if (!agreed("join", err)) return;
 
     try {
       const res  = await fetch("/api/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, email, password, invite_code: code })
+        body: JSON.stringify({ name, email, password, invite_code: code, accept_terms: true })
       });
       const data = await res.json();
       if (!res.ok) { showError(err, data.error); return; }
@@ -487,11 +490,13 @@
     if (!name)     { showError(err, "Please enter your name."); return; }
     if (!email)    { showError(err, "Please enter your email."); return; }
     if (!password) { showError(err, "Please enter a password."); return; }
+    if (password.length < 8) { showError(err, "Use at least 8 characters for your password."); return; }
+    if (!agreed("engaged", err)) return;
     try {
       const res  = await fetch("/api/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, email, password, couple_track: "premarital" })
+        body: JSON.stringify({ name, email, password, couple_track: "premarital", accept_terms: true })
       });
       const data = await res.json();
       if (!res.ok) { showError(err, data.error); return; }
@@ -512,36 +517,17 @@
     window.location.href = "/login.html";
   }
 
-  async function loginUser() {
-    const code = document.getElementById("login-code").value.trim().toUpperCase();
-    const name = document.getElementById("login-name").value.trim();
-    const err  = document.getElementById("login-error");
-    err.style.display = "none";
-
-    if (!code || code.length !== 6) { showError(err, "Please enter your 6-character invite code."); return; }
-    if (!name) { showError(err, "Please enter your first name."); return; }
-
-    try {
-      const res  = await fetch("/api/me/lookup", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ invite_code: code, name })
-      });
-      const data = await res.json();
-      if (!res.ok) { showError(err, data.error); return; }
-
-      localStorage.setItem("7s_individual_id", data.individual_id);
-      localStorage.setItem("7s_couple_id", data.couple_id);
-      localStorage.setItem("7s_name", data.name);
-      window.location.href = "/onboarding.html";
-    } catch {
-      showError(err, "Something went wrong. Please try again.");
-    }
+  // Signup disclaimer + consent (wording lives in session.js).
+  document.querySelectorAll(".legal-slot").forEach(el => { el.innerHTML = SevenLegal.summaryHtml; });
+  document.querySelectorAll(".consent-text").forEach(el => { el.innerHTML = SevenLegal.checkboxHtml; });
+  function agreed(kind, err) {
+    if (document.getElementById(kind + "-agree").checked) return true;
+    showError(err, "Please read the notes above and tick the box to agree.");
+    return false;
   }
-
-  document.getElementById("login-code").addEventListener("input", function() {
-    this.value = this.value.toUpperCase().replace(/[^A-Z0-9]/g, "");
-  });
+  if (new URLSearchParams(location.search).get("deleted")) {
+    document.getElementById("main-ctas").insertAdjacentHTML("afterbegin", '<p style="font-size:0.85rem;color:var(--warm-gray);text-align:center;">Your account has been deleted.</p>');
+  }
 </script>
 
 <script src="/keyboard.js"></script>

@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Reset password — 7 Seasons</title>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:Inter,-apple-system,sans-serif;background:#FAF8F4;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:1.5rem}
+  .card{background:#fff;border:1px solid #E0D9D0;border-radius:18px;padding:2rem 1.6rem;max-width:400px;width:100%}
+  h1{font:600 2rem 'Cormorant Garamond',Georgia,serif;color:#1C2B3A;margin-bottom:.4rem}
+  p{color:#8C8178;font-size:.9rem;line-height:1.5;margin-bottom:1rem}
+  label{display:block;font-size:.8rem;color:#1C2B3A;margin:.8rem 0 .3rem}
+  input{width:100%;padding:.8rem;border:1.5px solid #E0D9D0;border-radius:10px;font:1rem Inter,sans-serif}
+  button{width:100%;margin-top:1.2rem;padding:.9rem;border:none;border-radius:12px;background:#1C2B3A;color:#fff;font:500 1rem Inter,sans-serif;cursor:pointer}
+  button[disabled]{opacity:.5}
+  .msg{font-size:.88rem;margin-top:.8rem;display:none}
+  .err{color:#A0453A}.ok{color:#2F6B4F}
+  a{color:#1C2B3A}
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>New password</h1>
+  <p>Choose a new password for your 7 Seasons account.</p>
+  <label for="pw">New password</label>
+  <input type="password" id="pw" autocomplete="new-password" placeholder="At least 8 characters">
+  <label for="pw2">Confirm it</label>
+  <input type="password" id="pw2" autocomplete="new-password">
+  <button id="go">Save password</button>
+  <div class="msg" id="msg"></div>
+</div>
+<script>
+  const token = new URLSearchParams(location.search).get("token") || "";
+  const msg = document.getElementById("msg"), go = document.getElementById("go");
+  function show(text, ok) { msg.className = "msg " + (ok ? "ok" : "err"); msg.innerHTML = text; msg.style.display = "block"; }
+  if (!token) { show('This link is incomplete. <a href="/login.html">Ask for a new one</a>.'); go.disabled = true; }
+  go.onclick = async () => {
+    const pw = document.getElementById("pw").value, pw2 = document.getElementById("pw2").value;
+    if (pw.length < 8) return show("Use at least 8 characters.");
+    if (pw !== pw2) return show("Those passwords don't match.");
+    go.disabled = true;
+    try {
+      const r = await fetch("/api/auth/reset", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token, password: pw }) });
+      const d = await r.json();
+      if (!r.ok) { show(d.error); go.disabled = false; return; }
+      show('Your password is updated. <a href="/login.html">Sign in</a>.', true);
+    } catch { show("Something went wrong. Please try again."); go.disabled = false; }
+  };
+</script>
+</body>
+</html>

@@ -7,6 +7,7 @@ const cookieParser = require("cookie-parser");
 const path       = require("path");
 const crypto     = require("crypto");
 const db         = require("./db");
+const IAP        = require("./iap");
 
 const {
   DOMAINS,
@@ -34,13 +35,95 @@ const {
 const app      = express();
 const PORT     = process.env.PORT || 3050;
 const JWT_SECRET = process.env.JWT_SECRET || "7seasons-dev-secret-change-before-deploy";
+if (process.env.NODE_ENV === "production" && !process.env.JWT_SECRET) {
+  console.error("JWT_SECRET must be set in production");
+  process.exit(1);
+}
 const anthropic  = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 
-app.use(express.json());
+// Express 4 doesn't catch rejected promises from async handlers: an unexpected
+// throw (bad ID, DB hiccup) became an unhandled rejection that could take the
+// whole server down. Route every handler's rejection to the error handler.
+for (const method of ["get", "post", "put", "patch", "delete"]) {
+  const original = app[method].bind(app);
+  app[method] = (path, ...handlers) => handlers.length
+    ? original(path, ...handlers.map(h => h.length >= 4 ? h : (req, res, next) => Promise.resolve(h(req, res, next)).catch(next)))
+    : original(path);
+}
+app.disable("x-powered-by");
+app.set("trust proxy", 1);
+
+app.use(express.json({ limit: "200kb" }));
 app.use(cookieParser());
+// Legal and support pages carry the support address from the environment.
+const fs = require("fs");
+for (const page of ["privacy", "terms", "support"]) {
+  app.get(`/${page}.html`, (req, res) => {
+    const html = fs.readFileSync(path.join(__dirname, "public", `${page}.html`), "utf8")
+      .replaceAll("{{SUPPORT_EMAIL}}", escapeHtml(process.env.SUPPORT_EMAIL || "support@truestorge.com"));
+    res.type("html").send(html);
+  });
+}
 app.use(express.static(path.join(__dirname, "public")));
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
+
+// Bump when terms.html or privacy.html change materially: everyone is asked
+// to agree again on their next visit.
+const TERMS_VERSION = "2026-12-02";
+const APP_URL = (process.env.APP_URL || "https://7seasons-production-fd66.up.railway.app").replace(/\/$/, "");
+
+function sha256(s)     { return crypto.createHash("sha256").update(s).digest("hex"); }
+function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+
+async function sendEmail(to, subject, html) {
+  if (!process.env.RESEND_API_KEY) throw new Error("RESEND_API_KEY not set");
+  const r = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ from: process.env.FROM_EMAIL || "7 Seasons <noreply@mail.kinhq.app>", to, subject, html })
+  });
+  if (!r.ok) throw new Error(`Resend ${r.status}: ${await r.text()}`);
+}
+
+// Small in-memory limiter (one server instance). Keyed by IP, plus the
+// signed-in person when there is one.
+const rateHits = new Map();
+function rateLimit(bucket, max, windowMs) {
+  return (req, res, next) => {
+    const key = `${bucket}:${req.ip}:${req.user?.individual_id || ""}`;
+    const now = Date.now();
+    const hits = (rateHits.get(key) || []).filter(t => now - t < windowMs);
+    if (hits.length >= max) return res.status(429).json({ error: "Too many tries. Please wait a while and try again." });
+    hits.push(now);
+    rateHits.set(key, hits);
+    next();
+  };
+}
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, hits] of rateHits) if (!hits.some(t => now - t < 24 * 60 * 60 * 1000)) rateHits.delete(k);
+}, 60 * 60 * 1000).unref();
+
+// A couple has full access when comped or while an Apple subscription is
+// current. Three days' grace covers a renewal we haven't heard about yet.
+const PREMIUM_GRACE_MS = 3 * 24 * 60 * 60 * 1000;
+function isPremium(couple) {
+  if (!couple) return false;
+  if (couple.premium_comp) return true;
+  return !!couple.premium_expires_at && new Date(couple.premium_expires_at).getTime() + PREMIUM_GRACE_MS > Date.now();
+}
+
+// Free before subscribing: the account itself, and the first discovery
+// conversation (domain 0). Everything else needs the couple's subscription.
+function freeWithoutSubscription(req) {
+  const p = req.baseUrl + req.path;
+  if (/^\/api\/(auth|account|iap)\//.test(p)) return true;
+  if (/^\/api\/me\/[^/]+$/.test(p) || p === "/api/bio" || p === "/api/time") return true;
+  if (/^\/api\/conversation\/[^/]+\/0$/.test(p)) return true;
+  if ((p === "/api/chat" || p === "/api/domain/complete") && Number(req.body?.domain_index) === 0) return true;
+  return false;
+}
 
 function generateId()         { return crypto.randomUUID(); }
 function generateInviteCode() { return crypto.randomBytes(3).toString("hex").toUpperCase(); }
@@ -213,9 +296,70 @@ async function getOrCreateConversation(individualId, domainIndex) {
 function requireAuth(req, res, next) {
   const token = req.cookies?.token;
   if (!token) return res.status(401).json({ error: "Not authenticated" });
-  try { req.user = jwt.verify(token, JWT_SECRET); next(); }
+  try { req.user = jwt.verify(token, JWT_SECRET); }
   catch { return res.status(401).json({ error: "Session expired — please log in again" }); }
+  next();
 }
+
+// Every /api route except the few below needs a session, and may only touch
+// the signed-in person's own data or their couple's. Before this, most routes
+// trusted whatever individual_id/couple_id the page sent, so anyone holding an
+// ID (or an invite code + first name) could read a spouse's private answers.
+const PUBLIC_API = new Set([
+  "/api/auth/register", "/api/auth/login", "/api/auth/logout",
+  "/api/auth/forgot", "/api/auth/reset",
+  "/api/iap/apple-notifications"
+]);
+function forbid(res) { return res.status(403).json({ error: "You don't have access to that." }); }
+
+app.use("/api", (req, res, next) => {
+  if (PUBLIC_API.has(req.baseUrl + req.path)) return next();
+  requireAuth(req, res, async () => {
+    try {
+      // A deleted account's cookie must stop working immediately.
+      const me = await db.getOne("SELECT id, couple_id FROM individuals WHERE id = $1", [req.user.individual_id]);
+      if (!me) { res.clearCookie("token"); return res.status(401).json({ error: "Please sign in again." }); }
+      req.user.couple_id = me.couple_id;
+      const b = req.body || {}, q = req.query || {};
+      for (const v of [b.individual_id, q.individual_id, q.viewer_id]) {
+        if (v !== undefined && v !== me.id) return forbid(res);
+      }
+      if (b.couple_id !== undefined && b.couple_id !== me.couple_id) return forbid(res);
+      if (b.argument_id !== undefined && !(await ownsRow("arguments", b.argument_id, me.couple_id))) return forbid(res);
+      if (b.decision_id !== undefined && !(await ownsRow("decisions", b.decision_id, me.couple_id))) return forbid(res);
+      if (!freeWithoutSubscription(req)) {
+        const couple = await db.getOne("SELECT premium_comp, premium_expires_at FROM couples WHERE id = $1", [me.couple_id]);
+        if (!isPremium(couple)) return res.status(402).json({ paywall: true, error: "Subscribe to keep going with 7 Seasons." });
+      }
+      if (req.method !== "GET") return aiLimit(req, res, next);
+      next();
+    } catch (err) { next(err); }
+  });
+});
+
+// Most POSTs call Claude, so cap how fast one person can spend on them.
+const aiLimit = rateLimit("post", 300, 60 * 60 * 1000);
+
+async function ownsRow(table, id, coupleId) {
+  const row = await db.getOne(`SELECT couple_id FROM ${table} WHERE id = $1`, [id]);
+  return !!row && row.couple_id === coupleId;
+}
+function guardParam(check) {
+  return async (req, res, next, v) => {
+    try { (await check(req, v)) ? next() : forbid(res); } catch (e) { next(e); }
+  };
+}
+app.param("individual_id", guardParam((req, v) => v === req.user?.individual_id));
+app.param("couple_id",     guardParam((req, v) => v === req.user?.couple_id));
+app.param("owner_key",     guardParam((req, v) => v === "shared" || v === req.user?.individual_id));
+app.param("argument_id",   guardParam((req, v) => ownsRow("arguments", v, req.user?.couple_id)));
+app.param("decision_id",   guardParam((req, v) => ownsRow("decisions", v, req.user?.couple_id)));
+// ":id" is a couple ID under /api/couple and a shared-insight ID under /api/insights.
+app.param("id", guardParam((req, v) => {
+  if (req.path.startsWith("/api/couple/"))   return v === req.user?.couple_id;
+  if (req.path.startsWith("/api/insights/")) return ownsRow("shared_insights", v, req.user?.couple_id);
+  return false;
+}));
 
 function setAuthCookie(res, payload) {
   const token = jwt.sign(payload, JWT_SECRET, { expiresIn: "30d" });
@@ -229,11 +373,12 @@ function setAuthCookie(res, payload) {
 
 // ─── Auth Routes ──────────────────────────────────────────────────────────────
 
-app.post("/api/auth/register", async (req, res) => {
-  const { name, email, password, invite_code } = req.body;
+app.post("/api/auth/register", rateLimit("register", 10, 60 * 60 * 1000), async (req, res) => {
+  const { name, email, password, invite_code, accept_terms } = req.body;
   if (!name?.trim())  return res.status(400).json({ error: "Name is required." });
-  if (!email?.trim()) return res.status(400).json({ error: "Email is required." });
-  if (!password || password.length < 6) return res.status(400).json({ error: "Password must be at least 6 characters." });
+  if (!email?.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return res.status(400).json({ error: "Please enter a valid email." });
+  if (!password || password.length < 8) return res.status(400).json({ error: "Password must be at least 8 characters." });
+  if (accept_terms !== true) return res.status(400).json({ error: "Please read and agree to the Terms and Privacy Policy to continue." });
 
   const normalizedEmail = email.toLowerCase().trim();
   const existing = await db.getOne("SELECT id FROM individuals WHERE email = $1", [normalizedEmail]);
@@ -268,7 +413,7 @@ app.post("/api/auth/register", async (req, res) => {
       }
       if (!code) return res.status(500).json({ error: "Could not generate invite code." });
 
-      const track = req.body.couple_track || "standard";
+      const track = req.body.couple_track === "premarital" ? "premarital" : "standard";
       await db.run("INSERT INTO couples (id, invite_code, couple_track) VALUES ($1,$2,$3)", [couple_id, code, track]);
       await db.run(
         "INSERT INTO individuals (id, couple_id, role, name, email, password_hash) VALUES ($1,$2,$3,$4,$5,$6)",
@@ -280,12 +425,13 @@ app.post("/api/auth/register", async (req, res) => {
     return res.status(500).json({ error: err.message });
   }
 
+  await db.run("UPDATE individuals SET terms_version = $1, terms_accepted_at = NOW() WHERE id = $2", [TERMS_VERSION, individual_id]);
   const finalCouple = await db.getOne("SELECT * FROM couples WHERE id = $1", [couple_id]);
   setAuthCookie(res, { individual_id, couple_id, name: name.trim() });
   res.json({ individual_id, couple_id, invite_code: invite_code_out, name: name.trim(), couple_track: finalCouple?.couple_track || "standard" });
 });
 
-app.post("/api/auth/login", async (req, res) => {
+app.post("/api/auth/login", rateLimit("login", 10, 15 * 60 * 1000), async (req, res) => {
   const { email, password } = req.body;
   if (!email || !password) return res.status(400).json({ error: "Email and password required." });
 
@@ -299,24 +445,172 @@ app.post("/api/auth/login", async (req, res) => {
   res.json({ individual_id: individual.id, couple_id: individual.couple_id, name: individual.name });
 });
 
-app.get("/api/auth/me",    requireAuth, (req, res) => res.json(req.user));
+app.get("/api/auth/me", async (req, res) => {
+  const me = await db.getOne("SELECT id, couple_id, name, email, terms_version FROM individuals WHERE id = $1", [req.user.individual_id]);
+  const couple = await db.getOne("SELECT * FROM couples WHERE id = $1", [me.couple_id]);
+  res.json({
+    individual_id: me.id, couple_id: me.couple_id, name: me.name, email: me.email,
+    terms_ok: me.terms_version === TERMS_VERSION,
+    premium: isPremium(couple),
+    premium_source: couple.premium_comp ? "comp" : (couple.premium_original_txn ? "apple" : null),
+    premium_expires_at: couple.premium_expires_at,
+    product_id: IAP.PRODUCT_ID
+  });
+});
+
+// ─── Account: consent, password reset, deletion ──────────────────────────────
+
+app.post("/api/account/accept-terms", async (req, res) => {
+  if (req.body.accept_terms !== true) return res.status(400).json({ error: "Please agree to continue." });
+  await db.run("UPDATE individuals SET terms_version = $1, terms_accepted_at = NOW() WHERE id = $2", [TERMS_VERSION, req.user.individual_id]);
+  res.json({ success: true });
+});
+
+// Always answers the same way so the form can't be used to find out who has an account.
+app.post("/api/auth/forgot", rateLimit("forgot", 5, 60 * 60 * 1000), async (req, res) => {
+  const email = String(req.body.email || "").toLowerCase().trim();
+  const person = email && await db.getOne("SELECT id, name FROM individuals WHERE email = $1", [email]);
+  if (person) {
+    const token = crypto.randomBytes(32).toString("base64url");
+    await db.run(
+      "INSERT INTO password_resets (token_hash, individual_id, expires_at) VALUES ($1, $2, NOW() + INTERVAL '1 hour')",
+      [sha256(token), person.id]
+    );
+    const link = `${APP_URL}/reset.html?token=${token}`;
+    try {
+      await sendEmail(email, "Reset your 7 Seasons password",
+        `<p>Hi ${escapeHtml(person.name)},</p>
+         <p>Someone asked to reset the password for your 7 Seasons account. If that was you, tap the link below. It works for one hour.</p>
+         <p><a href="${link}">Choose a new password</a></p>
+         <p>If you didn't ask for this, you can ignore this email. Your password won't change.</p>`);
+    } catch (err) { console.error("Reset email failed:", err.message); }
+  }
+  res.json({ success: true, message: "If that email has an account, a reset link is on its way." });
+});
+
+app.post("/api/auth/reset", rateLimit("reset", 10, 60 * 60 * 1000), async (req, res) => {
+  const { token, password } = req.body;
+  if (!password || password.length < 8) return res.status(400).json({ error: "Password must be at least 8 characters." });
+  const row = await db.getOne(
+    "SELECT * FROM password_resets WHERE token_hash = $1 AND used_at IS NULL AND expires_at > NOW()",
+    [sha256(String(token || ""))]
+  );
+  if (!row) return res.status(400).json({ error: "This reset link has expired or was already used. Ask for a new one." });
+  await db.run("UPDATE individuals SET password_hash = $1 WHERE id = $2", [await bcrypt.hash(password, 10), row.individual_id]);
+  await db.run("UPDATE password_resets SET used_at = NOW() WHERE individual_id = $1 AND used_at IS NULL", [row.individual_id]);
+  res.json({ success: true });
+});
+
+// Deletes this person and everything they wrote. Joint material that mixes
+// both spouses' words (report, Final Interview, arguments, decisions,
+// premarital sessions) goes too; couple-owned records (timeline, shared MOC
+// board) stay with the remaining spouse. If nobody is left, the couple goes.
+app.post("/api/account/delete", rateLimit("delete", 5, 60 * 60 * 1000), async (req, res) => {
+  const me = await db.getOne("SELECT * FROM individuals WHERE id = $1", [req.user.individual_id]);
+  if (!me.password_hash || !(await bcrypt.compare(String(req.body.password || ""), me.password_hash)))
+    return res.status(401).json({ error: "That password isn't right." });
+
+  const coupleId = me.couple_id;
+  await db.transaction(async (c) => {
+    const q = (sql, params) => c.query(sql, params);
+    await q("DELETE FROM conversations WHERE individual_id = $1", [me.id]);
+    await q("DELETE FROM daily_checkins WHERE individual_id = $1", [me.id]);
+    await q("DELETE FROM moc_board_entries WHERE couple_id = $1 AND owner_key = $2", [coupleId, me.id]);
+    await q("DELETE FROM shared_insights WHERE shared_by = $1", [me.id]);
+    await q("DELETE FROM password_resets WHERE individual_id = $1", [me.id]);
+
+    await q("DELETE FROM argument_synthesis WHERE argument_id IN (SELECT id FROM arguments WHERE couple_id = $1)", [coupleId]);
+    await q("DELETE FROM argument_responses WHERE argument_id IN (SELECT id FROM arguments WHERE couple_id = $1)", [coupleId]);
+    await q("DELETE FROM arguments WHERE couple_id = $1", [coupleId]);
+    await q("DELETE FROM decision_synthesis WHERE decision_id IN (SELECT id FROM decisions WHERE couple_id = $1)", [coupleId]);
+    await q("DELETE FROM decision_responses WHERE decision_id IN (SELECT id FROM decisions WHERE couple_id = $1)", [coupleId]);
+    await q("DELETE FROM decisions WHERE couple_id = $1", [coupleId]);
+    await q("DELETE FROM marriage_models WHERE couple_id = $1", [coupleId]);
+    await q("DELETE FROM final_interviews WHERE couple_id = $1", [coupleId]);
+    await q("DELETE FROM premarital_sessions WHERE couple_id = $1", [coupleId]);
+
+    await q("DELETE FROM individuals WHERE id = $1", [me.id]);
+    const left = await q("SELECT id FROM individuals WHERE couple_id = $1", [coupleId]);
+    if (!left.rows.length) {
+      await q("DELETE FROM timeline_entries WHERE couple_id = $1", [coupleId]);
+      await q("DELETE FROM moc_board_entries WHERE couple_id = $1", [coupleId]);
+      await q("DELETE FROM shared_insights WHERE couple_id = $1", [coupleId]);
+      await q("DELETE FROM daily_checkins WHERE couple_id = $1", [coupleId]);
+      await q("DELETE FROM couples WHERE id = $1", [coupleId]);
+    } else {
+      await q("UPDATE couples SET status = 'waiting_partner' WHERE id = $1", [coupleId]);
+      await q("UPDATE individuals SET role = 'spouse1' WHERE couple_id = $1", [coupleId]);
+    }
+  });
+  res.clearCookie("token");
+  res.json({ success: true });
+});
+
+// ─── Subscription (Apple In-App Purchase, one per couple) ─────────────────────
+
+// The app sends every StoreKit 2 transaction it sees (after a purchase, a
+// restore, or on launch). A verified, unexpired one unlocks the whole couple.
+app.post("/api/iap/sync", rateLimit("iap", 30, 60 * 60 * 1000), async (req, res) => {
+  const list = Array.isArray(req.body.transactions) ? req.body.transactions.slice(0, 20) : [];
+  let applied = 0;
+  for (const jws of list) {
+    let t;
+    try { t = IAP.parseTransaction(jws); } catch (err) { console.warn("IAP sync rejected:", err.message); continue; }
+    await applyTransaction(t, req.user.couple_id);
+    applied++;
+  }
+  const couple = await db.getOne("SELECT * FROM couples WHERE id = $1", [req.user.couple_id]);
+  res.json({ applied, premium: isPremium(couple), premium_expires_at: couple.premium_expires_at });
+});
+
+// App Store Server Notifications V2: renewals, cancellations, refunds.
+app.post("/api/iap/apple-notifications", async (req, res) => {
+  try {
+    const note = IAP.verifyAppleJWS(req.body.signedPayload);
+    const info = note.data?.signedTransactionInfo;
+    if (info) {
+      const t = IAP.parseTransaction(info);
+      await applyTransaction(t, null);
+      console.log(`Apple notification ${note.notificationType}${note.subtype ? "/" + note.subtype : ""} for ${t.originalTransactionId}`);
+    }
+    res.sendStatus(200);
+  } catch (err) {
+    console.error("Apple notification rejected:", err.message);
+    res.sendStatus(400);
+  }
+});
+
+// coupleId is the signed-in couple for an in-app sync, or null for a server
+// notification (then the subscription is matched by its original transaction).
+// One Apple subscription covers one couple: restoring it on another couple's
+// account moves it there.
+async function applyTransaction(t, coupleId) {
+  const expires = t.revoked ? new Date(0) : t.expiresAt;
+  if (!coupleId) {
+    await db.run(
+      "UPDATE couples SET premium_expires_at = $1, premium_environment = $2 WHERE premium_original_txn = $3",
+      [expires, t.environment, t.originalTransactionId]
+    );
+    return;
+  }
+  await db.run(
+    "UPDATE couples SET premium_original_txn = NULL, premium_expires_at = NULL WHERE premium_original_txn = $1 AND id <> $2",
+    [t.originalTransactionId, coupleId]
+  );
+  // Transactions can arrive out of order (an old renewal after a newer one),
+  // so only a refund may shorten an expiry this subscription already has.
+  await db.run(
+    `UPDATE couples SET premium_original_txn = $1, premium_environment = $2,
+       premium_expires_at = CASE
+         WHEN NOT $5::boolean AND premium_original_txn = $1 AND premium_expires_at > $3::timestamptz THEN premium_expires_at
+         ELSE $3::timestamptz END
+     WHERE id = $4`,
+    [t.originalTransactionId, t.environment, expires, coupleId, t.revoked]
+  );
+}
 app.post("/api/auth/logout", (req, res) => { res.clearCookie("token"); res.json({ success: true }); });
 
 // ─── Couple / Individual ──────────────────────────────────────────────────────
-
-app.post("/api/me/lookup", async (req, res) => {
-  const { invite_code, name } = req.body;
-  if (!invite_code || !name) return res.status(400).json({ error: "Invite code and name required." });
-
-  const couple = await db.getOne("SELECT * FROM couples WHERE invite_code = $1", [invite_code.toUpperCase()]);
-  if (!couple) return res.status(404).json({ error: "Invite code not found." });
-
-  const members = await db.getAll("SELECT * FROM individuals WHERE couple_id = $1", [couple.id]);
-  const match   = members.find(m => m.name.toLowerCase() === name.trim().toLowerCase());
-  if (!match) return res.status(404).json({ error: "No account found with that name." });
-
-  res.json({ individual_id: match.id, couple_id: couple.id, name: match.name });
-});
 
 app.get("/api/me/:individual_id", async (req, res) => {
   const individual = await db.getOne("SELECT * FROM individuals WHERE id = $1", [req.params.individual_id]);
@@ -485,6 +779,9 @@ app.post("/api/domain/complete", async (req, res) => {
 
 app.post("/api/couple/generate-report", async (req, res) => {
   const { couple_id } = req.body;
+  // Two long Opus calls per run: once a day is plenty.
+  const recent = await db.getOne("SELECT generated_at FROM marriage_models WHERE couple_id = $1 AND generated_at > NOW() - INTERVAL '1 day'", [couple_id]);
+  if (recent) return res.status(429).json({ error: "Your report was generated in the last day. You can regenerate it tomorrow." });
   const members = await db.getAll("SELECT * FROM individuals WHERE couple_id = $1", [couple_id]);
   if (members.length < 2 || !members.every(m => m.onboarding_complete))
     return res.status(400).json({ error: "Both spouses must complete onboarding first" });
@@ -1587,6 +1884,19 @@ app.post("/api/insights/:id/coffee",  async (req, res) => {
   await db.run("UPDATE shared_insights SET discussion_status='scheduled', coffee_date=$1 WHERE id=$2", [coffee_date.trim(), req.params.id]);
   res.json({ success: true });
 });
+
+// ─── Errors ───────────────────────────────────────────────────────────────────
+
+app.use("/api", (req, res) => res.status(404).json({ error: "Not found" }));
+app.use((err, req, res, next) => {
+  console.error(`${req.method} ${req.originalUrl} failed:`, err);
+  if (res.headersSent) {
+    try { res.write(`data: ${JSON.stringify({ error: "Something went wrong." })}\n\n`); } catch {}
+    return res.end();
+  }
+  res.status(500).json({ error: "Something went wrong. Please try again." });
+});
+process.on("unhandledRejection", err => console.error("Unhandled rejection:", err));
 
 // ─── Start ────────────────────────────────────────────────────────────────────
 

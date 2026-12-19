@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Account — 7 Seasons</title>
+<script src="/session.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+  :root{--navy:#1C2B3A;--gold:#C4963A;--cream:#FAF8F4;--warm-gray:#8C8178;--border:#E0D9D0;--red:#A0453A}
+  body{font-family:Inter,-apple-system,sans-serif;background:var(--cream);color:#2A2A2A;min-height:100vh}
+  main{max-width:560px;margin:0 auto;padding:calc(1.6rem + env(safe-area-inset-top)) 1.25rem 2rem}
+  h1{font:600 2.2rem 'Cormorant Garamond',Georgia,serif;color:var(--navy);margin-bottom:1.2rem}
+  .card{background:#fff;border:1px solid var(--border);border-radius:16px;padding:1.2rem;margin-bottom:1rem}
+  .card h2{font-size:.75rem;letter-spacing:.1em;text-transform:uppercase;color:var(--gold);margin-bottom:.6rem}
+  .row{font-size:.95rem;margin-bottom:.3rem}
+  .muted{color:var(--warm-gray);font-size:.85rem;line-height:1.5}
+  button,.linkbtn{display:block;width:100%;text-align:center;padding:.85rem;border-radius:12px;font:500 .95rem Inter,sans-serif;cursor:pointer;margin-top:.6rem;text-decoration:none;border:1px solid var(--border);background:var(--cream);color:var(--navy)}
+  button.primary{background:var(--navy);color:#fff;border:none}
+  button.danger{color:var(--red);border-color:#E7C9C4;background:#fff}
+  button[disabled]{opacity:.5}
+  .links a{display:block;padding:.55rem 0;color:var(--navy);text-decoration:none;font-size:.95rem;border-bottom:1px solid var(--border)}
+  .links a:last-child{border-bottom:none}
+  .ov{position:fixed;inset:0;background:rgba(28,43,58,.55);display:none;align-items:center;justify-content:center;padding:1rem;z-index:1000}
+  .ov.open{display:flex}
+  .dlg{background:#fff;border-radius:18px;padding:1.4rem;max-width:420px;width:100%}
+  .dlg h3{font:600 1.5rem 'Cormorant Garamond',Georgia,serif;color:var(--red);margin-bottom:.5rem}
+  .dlg ul{margin:.4rem 0 .8rem 1.1rem;font-size:.86rem;line-height:1.5;color:#444}
+  .dlg input{width:100%;padding:.8rem;border:1.5px solid var(--border);border-radius:10px;font:1rem Inter,sans-serif;margin-top:.4rem}
+  .err{color:var(--red);font-size:.85rem;margin-top:.5rem;display:none}
+</style>
+</head>
+<body>
+<main>
+  <h1>Account</h1>
+
+  <div class="card">
+    <h2>You</h2>
+    <div class="row" id="name">…</div>
+    <div class="muted" id="email"></div>
+  </div>
+
+  <div class="card">
+    <h2>Subscription</h2>
+    <div class="row" id="sub-status">…</div>
+    <div class="muted" id="sub-detail"></div>
+    <div id="sub-actions"></div>
+  </div>
+
+  <div class="card links">
+    <h2>Help &amp; legal</h2>
+    <a href="/support.html">Support</a>
+    <a href="/terms.html">Terms of Use</a>
+    <a href="/privacy.html">Privacy Policy</a>
+  </div>
+
+  <div class="card">
+    <button id="signout">Sign out</button>
+    <button class="danger" id="delete">Delete account</button>
+  </div>
+</main>
+
+<div class="ov" id="del-ov">
+  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="del-title">
+    <h3 id="del-title">Delete your account?</h3>
+    <p class="muted">This can't be undone. It permanently deletes:</p>
+    <ul>
+      <li>Your account and all your discovery conversations, check-ins and insights</li>
+      <li>Joint material that includes your words: the Marriage Report, Final Interview, Work it out, Big Decisions and premarital sessions</li>
+    </ul>
+    <p class="muted">Your spouse keeps their own account. <strong>An Apple subscription isn't cancelled by this</strong>: cancel it in Settings › your name › Subscriptions.</p>
+    <input type="password" id="del-pw" placeholder="Enter your password to confirm" autocomplete="current-password">
+    <div class="err" id="del-err"></div>
+    <button class="danger" id="del-go">Delete permanently</button>
+    <button id="del-cancel">Cancel</button>
+  </div>
+</div>
+
+<script>
+  const $ = id => document.getElementById(id);
+  SevenSession.ready.then(me => {
+    if (!me) return;
+    $("name").textContent = me.name;
+    $("email").textContent = me.email || "";
+    const actions = $("sub-actions");
+    if (me.premium_source === "comp") {
+      $("sub-status").textContent = "Full access";
+      $("sub-detail").textContent = "Your couple has complimentary access.";
+    } else if (me.premium) {
+      $("sub-status").textContent = "Subscribed";
+      $("sub-detail").textContent = "One subscription covers both of you." +
+        (me.premium_expires_at ? " Renews or ends " + new Date(me.premium_expires_at).toLocaleDateString() + "." : "");
+    } else {
+      $("sub-status").textContent = "Not subscribed";
+      $("sub-detail").textContent = "Your first discovery conversation is free.";
+      actions.innerHTML = '<button class="primary" id="sub-open">See subscription</button>';
+      $("sub-open").onclick = () => SevenSession.showPaywall();
+    }
+    if (SevenSession.isNative && me.premium_source !== "comp") {
+      actions.insertAdjacentHTML("beforeend", '<button id="sub-manage">Manage subscription</button><button id="sub-restore">Restore purchases</button>');
+      $("sub-manage").onclick = () => SevenSession.manage();
+      $("sub-restore").onclick = async (e) => {
+        e.target.disabled = true; e.target.textContent = "Checking…";
+        const r = await SevenSession.restore();
+        if (r && r.premium) location.reload();
+        else { e.target.disabled = false; e.target.textContent = "No active subscription found"; }
+      };
+    }
+  });
+
+  $("signout").onclick = async () => {
+    try { await fetch("/api/auth/logout", { method: "POST" }); } catch {}
+    localStorage.clear();
+    location.href = "/login.html";
+  };
+
+  $("delete").onclick = () => { $("del-ov").classList.add("open"); $("del-pw").focus(); };
+  $("del-cancel").onclick = () => { $("del-ov").classList.remove("open"); $("del-pw").value = ""; $("del-err").style.display = "none"; };
+  $("del-go").onclick = async () => {
+    const err = $("del-err"), btn = $("del-go");
+    err.style.display = "none";
+    if (!$("del-pw").value) { err.textContent = "Enter your password."; err.style.display = "block"; return; }
+    btn.disabled = true; btn.textContent = "Deleting…";
+    try {
+      const r = await fetch("/api/account/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: $("del-pw").value }) });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || "Couldn't delete the account.");
+      localStorage.clear();
+      location.href = "/?deleted=1";
+    } catch (e) {
+      err.textContent = e.message; err.style.display = "block";
+      btn.disabled = false; btn.textContent = "Delete permanently";
+    }
+  };
+</script>
+<script src="/tabbar.js" data-tab="more"></script>
+<script src="/keyboard.js"></script>
+</body>
+</html>

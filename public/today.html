@@ -3,6 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <script src="/session.js"></script>
+  <script src="/reminder.js"></script>
   <title>Today · 7 Seasons</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,600;1,400&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
@@ -63,6 +65,14 @@
     .quick a b { display: block; color: var(--navy); font-size: 0.92rem; margin-bottom: 0.2rem; }
     .quick a span { color: var(--warm-gray); font-size: 0.78rem; line-height: 1.4; }
     .section-label { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--warm-gray); font-weight: 600; margin: 1.5rem 0 0.6rem; }
+    .remind { display: flex; align-items: center; gap: 0.9rem; }
+    .remind .bell { width: 40px; height: 40px; border-radius: 50%; background: var(--gold-pale); color: var(--gold); flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center; }
+    .remind-actions { display: flex; gap: 0.5rem; margin-top: 0.9rem; }
+    .remind-actions .btn { margin-top: 0; }
+    .btn.ghost { background: var(--cream); color: var(--navy); border: 1.5px solid var(--border); }
+    .remind-line { display: flex; align-items: center; justify-content: center; gap: 0.4rem; font-size: 0.8rem; color: var(--warm-gray); margin: 0.25rem 0 1rem; }
+    .remind-line button { margin-top: 0; }
     .hidden { display: none !important; }
   </style>
 </head>
@@ -121,6 +131,22 @@
     <div class="week" id="week"></div>
     <div class="streak hidden" id="streak"></div>
   </div>
+
+  <!-- 8pm reminder (iPhone app only) -->
+  <div class="card hidden" id="remind-ask">
+    <div class="remind">
+      <div class="bell"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg></div>
+      <div>
+        <h2>Want a nudge at 8pm?</h2>
+        <div class="sub">One gentle reminder in the evening, only on days you haven't checked in.</div>
+      </div>
+    </div>
+    <div class="remind-actions">
+      <button class="btn" id="remind-yes">Remind me</button>
+      <button class="btn ghost" id="remind-no">Not now</button>
+    </div>
+  </div>
+  <div class="remind-line hidden" id="remind-line"></div>
 
   <div class="section-label">When you need it</div>
   <div class="quick">
@@ -198,7 +224,29 @@
       row("You", "me") + (p ? row(p.name, "partner") : "");
     $("streak").classList.toggle("hidden", state.streak < 2);
     $("streak").textContent = `🔥 ${state.streak}-day check-in streak`;
+    renderReminder();
   }
+
+  function renderReminder() {
+    const R = window.SevenReminder;
+    if (!R?.supported) return;
+    R.sync(!!state.me, state.partner?.name);
+    // Ask once, right after their first check-in, when the habit makes sense.
+    $("remind-ask").classList.toggle("hidden", R.asked() || !state.me);
+    const line = $("remind-line");
+    line.classList.toggle("hidden", !R.asked());
+    line.innerHTML = R.isOn()
+      ? `Reminder on for 8pm <button class="link-btn" id="remind-toggle">Turn off</button>`
+      : `<button class="link-btn" id="remind-toggle">Remind me to check in at 8pm</button>`;
+    const t = $("remind-toggle");
+    if (t) t.onclick = async () => {
+      if (R.isOn()) await R.turnOff();
+      else if (!(await R.turnOn())) alert("Notifications are off for 7 Seasons. Turn them on in iPhone Settings → 7 Seasons → Notifications.");
+      renderReminder();
+    };
+  }
+  $("remind-yes").onclick = async () => { await window.SevenReminder.turnOn(); renderReminder(); };
+  $("remind-no").onclick = async () => { await window.SevenReminder.turnOff(); renderReminder(); };
 
   async function load() {
     const r = await fetch("/api/checkins?day=" + localDay());

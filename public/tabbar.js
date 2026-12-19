@@ -32,7 +32,8 @@
     { href: "/timeline.html", label: "Our Timeline", hint: "Milestones and moments" },
     { href: "/onboarding.html", label: "My Discovery", hint: "Your ten discovery conversations" },
     { href: "/final-interview.html", label: "Final Interview", hint: "Your joint session with Seven" },
-    { href: "/premarital.html", label: "Premarital Sessions", hint: "For engaged couples", track: "premarital" }
+    { href: "/premarital.html", label: "Premarital Sessions", hint: "For engaged couples", track: "premarital" },
+    { href: "/account.html", label: "Account", hint: "Subscription, privacy, delete account" }
   ];
 
   const css = `
@@ -104,6 +105,7 @@
     backdrop.addEventListener("click", close);
     sheet.querySelector(".s7-signout").addEventListener("click", async () => {
       try { await fetch("/api/auth/logout", { method: "POST" }); } catch {}
+      try { await window.SevenReminder?.turnOff(); } catch {}
       localStorage.clear();
       location.href = "/login.html";
     });
@@ -115,4 +117,11 @@
   };
 
   if (document.body) mount(); else document.addEventListener("DOMContentLoaded", mount);
+
+  // Check-in reminder: loaded on every tab page so tapping one opens Today.
+  if (!window.SevenReminder) {
+    const s = document.createElement("script");
+    s.src = "/reminder.js";
+    document.head.appendChild(s);
+  }
 })();

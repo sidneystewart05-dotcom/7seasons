@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <script src="/session.js"></script>
   <title>Sign In · 7 Seasons</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,600;1,400&family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
@@ -74,6 +75,10 @@
   <input type="password" id="password" placeholder="Your password" autocomplete="current-password">
 
   <button class="btn" id="login-btn" onclick="login()">Sign In →</button>
+  <div style="text-align:center;margin-top:0.9rem;">
+    <a href="#" id="forgot-link" style="font-size:0.85rem;color:#8C8178;">Forgot password?</a>
+  </div>
+  <div id="forgot-msg" style="display:none;font-size:0.85rem;color:#2F6B4F;text-align:center;margin-top:0.6rem;line-height:1.45;"></div>
 
   <hr class="divider">
 
@@ -124,6 +129,21 @@
       btn.textContent = "Sign In →";
     }
   }
+
+  document.getElementById("forgot-link").addEventListener("click", async (e) => {
+    e.preventDefault();
+    const email = document.getElementById("email").value.trim();
+    const out = document.getElementById("forgot-msg");
+    document.getElementById("error-msg").style.display = "none";
+    if (!email) { showError("Enter your email above, then tap Forgot password."); return; }
+    try {
+      const r = await fetch("/api/auth/forgot", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email }) });
+      const d = await r.json();
+      if (!r.ok) { showError(d.error); return; }
+      out.textContent = "If " + email + " has an account, a reset link is on its way. Check your inbox (and spam).";
+      out.style.display = "block";
+    } catch { showError("Something went wrong. Please try again."); }
+  });
 
   function showError(msg) {
     const el = document.getElementById("error-msg");

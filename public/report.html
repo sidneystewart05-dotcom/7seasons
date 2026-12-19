@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <script src="/session.js"></script>
   <title>Trajectory Report · 7 Seasons</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,600;1,400&family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
@@ -222,6 +223,22 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ couple_id: coupleId })
       });
+
+      // Refusals (not ready yet, already generated today, paywall) come back
+      // as plain JSON, not a stream.
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        document.getElementById("generating").classList.remove("visible");
+        if (res.status === 402) return;
+        const wrap = document.createElement("div");
+        wrap.className = "error-msg";
+        const msg = document.createElement("p");
+        msg.textContent = d.error || "Something went wrong. Please try again.";
+        wrap.append(msg);
+        wrap.insertAdjacentHTML("beforeend", '<button class="btn" onclick="init()">Back</button>');
+        document.getElementById("status-screen").replaceChildren(wrap);
+        return;
+      }
 
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
